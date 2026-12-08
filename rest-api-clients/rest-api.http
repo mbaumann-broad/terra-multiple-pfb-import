@@ -1,4 +1,6 @@
-POST https://staging.gen3.biodatacatalyst.nhlbi.nih.gov/user/credentials/api/access_token
+@domain = https://staging.gen3.biodatacatalyst.nhlbi.nih.gov
+
+POST {{domain}}/user/credentials/api/access_token
 Content-Type: application/json
 
 {
@@ -12,38 +14,89 @@ Content-Type: application/json
 
 ### Get Data Libary List
 
-GET https://staging.gen3.biodatacatalyst.nhlbi.nih.gov/library/lists
+GET {{domain}}/library/lists
 Authorization: Bearer {{auth_token}}
 Accept: application/json
 
-### Get Job List
+### Get Job List - Ignore, not needed
+#GET {{domain}}/jobs/sower/list
+#Authorization: Bearer {{auth_token}}
+#accept: application/json
 
-GET https://qa-dcp.planx-pla.net/sower/list
+### POST Export Job
+@action = export-user-data-library
+@listid = a7a2d6a0-3047-4098-b01e-c61ef6241e4f
+
+POST {{domain}}/job/dispatch
 Authorization: Bearer {{auth_token}}
-accept: application/json
-
-### POST Import Job
-
-POST https://qa-dcp.planx-pla.net/sower/dispatch?action=string&input=%7B%7D
-Authorization: Bearer {{auth_token}}
-accept: application/json
-Content-Type: application/x-www-form-urlencoded
+Accept: application/json
+Content-Type: application/json
 
 {
-  "action": "export-user-data-library",
+  "action": "{{action}}",
   "input": {
-    "list_id": "<list_id>"
+    "list_id": "{{listid}}"
   }
 }
 
 > {%
-    client.global.set("uid", response.body.uid);
+    const body = typeof response.body === "string" ? JSON.parse(response.body) : response.body;
+    client.global.set("uid", body.uid);
+    client.log("Saved uid = " + body.uid);
 %}
 
 ### GET Import Job Status
-
-GET https://qa-dcp.planx-pla.net/sower/status?UID={{uid}}
+## replace uid with job id if manual dispatch was not used
+@uid = a7a2d6a0-3047-4098-b01e-c61ef6241e4f
+GET {{domain}}/job/status?UID={{uid}}
 Authorization: Bearer {{auth_token}}
 accept: application/json
 
-###
+> {%
+    const body = typeof response.body === "string" ? JSON.parse(response.body) : response.body;
+    client.log("Job status = " + body.status);
+    client.test("Export job completed", () => {
+        client.assert(body.status === "Completed", "Job is '" + body.status + "', not 'Completed'. Re-run this request before fetching the output.");
+    });
+%}
+
+### GET Presign URL
+## Only valid once the job is Completed. Jobs are not persisted, so fetch the output soon after
+## completion. The response body holds a pre-signed URL: it is saved to a global variable and
+## deliberately NOT logged.
+GET {{domain}}/job/output?UID={{uid}}
+Authorization: Bearer {{auth_token}}
+accept: application/json
+
+> {%
+    const body = typeof response.body === "string" ? JSON.parse(response.body) : response.body;
+    client.test("Job output returned a pre-signed URL", () => {
+        client.assert(response.status === 200, "Expected 200, got " + response.status);
+        client.assert(typeof body.output === "string" && body.output.startsWith("https://"), "No https URL in 'output'");
+    });
+    client.global.set("manifest_url", body.output);
+    client.log("Saved manifest_url (pre-signed, not logged; host = " + body.output.split("/")[2] + ")");
+%}
+
+### Download Multi-PFB Manifest
+## Run immediately after "GET Presign URL" - the pre-signed URL expires.
+## No Authorization header: the signature in the query string is the credential, and sending the
+## Gen3 bearer token to the S3 host would leak it.
+## The manifest itself contains a signed_url per PFB. The saved file is gitignored - never commit it.
+GET {{manifest_url}}
+Accept: application/json
+
+> {%
+    const body = typeof response.body === "string" ? JSON.parse(response.body) : response.body;
+    client.test("Manifest downloaded", () => {
+        client.assert(response.status === 200, "Expected 200, got " + response.status + " (URL expired?)");
+        client.assert(Array.isArray(body) && body.length > 0, "Manifest is not a non-empty JSON array");
+    });
+    if (Array.isArray(body)) {
+        client.log("Manifest has " + body.length + " PFB entries: " + body.map(e => e.name).join(", "));
+    }
+%}
+
+>>! multi-pfb-manifest.json
+
+####
