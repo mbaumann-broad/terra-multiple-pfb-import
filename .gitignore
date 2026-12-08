@@ -252,4 +252,5 @@ logs/
 
 # Personal BBEdit Shell Worksheets — a maintainer's local scratch area for manual/interactive runs
 # (single-user for now; revisit if the team wants to share worksheets).
-worksheets/
+worksheets/# Downloaded Gen3 multi-PFB manifests contain pre-signed URLs
+rest-api-clients/*manifest*.json
